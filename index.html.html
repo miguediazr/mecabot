@@ -1,0 +1,392 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<title>ROBOT-AR · Control por Gestos (UR5)</title>
+<style>
+  :root{
+    --bg:#0b0f10; --panel:#12181a; --line:#2a3538;
+    --cyan:#4fd8e0; --amber:#f2a33c; --red:#ff5252;
+    --text:#dfe8e8; --muted:#7f9294;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--text);
+    font-family:'Segoe UI',system-ui,sans-serif;overflow:hidden;}
+  .frame{position:relative;width:100vw;height:100vh;display:flex;flex-direction:column;}
+  header{display:flex;align-items:center;justify-content:space-between;
+    padding:14px 22px;border-bottom:1px solid var(--line);
+    background:linear-gradient(180deg,#0e1416,#0b0f10);z-index:6;flex-wrap:wrap;gap:10px;}
+  .brand{display:flex;align-items:center;gap:10px;}
+  .brand .dot{width:9px;height:9px;border-radius:50%;background:var(--cyan);box-shadow:0 0 8px var(--cyan);}
+  .brand h1{font-size:15px;letter-spacing:.14em;font-weight:700;margin:0;text-transform:uppercase;
+    font-family:'Consolas','Courier New',monospace;}
+  .brand span{color:var(--muted);font-size:11px;letter-spacing:.08em;}
+  #status{font-family:'Consolas','Courier New',monospace;font-size:11px;letter-spacing:.06em;
+    color:var(--muted);border:1px solid var(--line);padding:6px 12px;border-radius:3px;white-space:nowrap;}
+  #status.hand{color:var(--amber);border-color:var(--amber);}
+  #status.engaged{color:var(--cyan);border-color:var(--cyan);}
+
+  .joints{display:flex;gap:6px;padding:10px 22px;border-bottom:1px solid var(--line);
+    background:#0e1416;flex-wrap:wrap;z-index:6;}
+  .jbtn{font-family:'Consolas','Courier New',monospace;font-size:11px;letter-spacing:.05em;
+    background:var(--panel);color:var(--muted);border:1px solid var(--line);
+    padding:8px 12px;border-radius:3px;cursor:pointer;}
+  .jbtn:hover{border-color:var(--cyan);color:var(--text);}
+  .jbtn.active{background:var(--cyan);color:#04191a;border-color:var(--cyan);font-weight:700;}
+  .jangle{margin-left:auto;font-family:'Consolas','Courier New',monospace;font-size:12px;
+    color:var(--text);padding:8px 4px;}
+  .jangle b{color:var(--cyan);}
+
+  main{flex:1;position:relative;display:flex;align-items:center;justify-content:center;
+    background:radial-gradient(circle at 50% 40%,#0f1518,#080b0c 75%);}
+  .stage{position:relative;max-width:min(94vw,1000px);width:100%;aspect-ratio:4/3;
+    border:1px solid var(--line);border-radius:6px;overflow:hidden;
+    box-shadow:0 0 0 1px #000,0 20px 60px rgba(0,0,0,.55);}
+  video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;
+    transform:scaleX(-1);}
+  #glcanvas,#hud{position:absolute;inset:0;width:100%;height:100%;}
+  #hud{pointer-events:none;}
+  .corner{position:absolute;width:22px;height:22px;border-color:var(--cyan);opacity:.85;pointer-events:none;z-index:5;}
+  .corner.tl{top:8px;left:8px;border-top:2px solid;border-left:2px solid;}
+  .corner.tr{top:8px;right:8px;border-top:2px solid;border-right:2px solid;}
+  .corner.bl{bottom:8px;left:8px;border-bottom:2px solid;border-left:2px solid;}
+  .corner.br{bottom:8px;right:8px;border-bottom:2px solid;border-right:2px solid;}
+
+  .overlay-msg{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;
+    justify-content:center;gap:16px;text-align:center;padding:20px;
+    background:rgba(8,11,12,.9);z-index:7;}
+  .overlay-msg h2{margin:0;font-size:18px;letter-spacing:.04em;}
+  .overlay-msg p{margin:0;max-width:460px;color:var(--muted);font-size:13px;line-height:1.55;}
+  button.start{font-family:'Consolas','Courier New',monospace;font-size:13px;letter-spacing:.08em;
+    text-transform:uppercase;background:var(--cyan);color:#04191a;border:none;
+    padding:10px 22px;border-radius:3px;cursor:pointer;font-weight:700;}
+  button.start:hover{background:#7ce6ec;}
+  button.start:disabled{background:#31403f;color:#65787a;cursor:default;}
+  .err{color:var(--red);font-size:12px;}
+
+  footer{padding:10px 22px;border-top:1px solid var(--line);
+    display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;
+    font-family:'Consolas','Courier New',monospace;font-size:11px;color:var(--muted);letter-spacing:.05em;}
+</style>
+</head>
+<body>
+<div class="frame">
+  <header>
+    <div class="brand">
+      <div class="dot"></div>
+      <div>
+        <h1>Robot-AR · Control por Gestos</h1>
+        <span>Brazo tipo UR5 · gira una articulación con la mano</span>
+      </div>
+    </div>
+    <div id="status">EN ESPERA</div>
+  </header>
+
+  <div class="joints" id="jointBar"></div>
+
+  <main>
+    <div class="stage">
+      <video id="video" playsinline muted></video>
+      <canvas id="glcanvas"></canvas>
+      <canvas id="hud"></canvas>
+      <div class="corner tl"></div><div class="corner tr"></div>
+      <div class="corner bl"></div><div class="corner br"></div>
+      <div class="overlay-msg" id="startPanel">
+        <h2>ACTIVAR CÁMARA</h2>
+        <p>Selecciona una articulación arriba, coloca la mano sobre el marcador azul que aparece
+          sobre esa articulación del robot y gírala como si giraras un pomo. El ángulo se
+          actualiza en tiempo real.</p>
+        <button class="start" id="startBtn">Iniciar</button>
+        <p id="errMsg" class="err" style="display:none;"></p>
+      </div>
+    </div>
+  </main>
+
+  <footer>
+    <span>Marcador azul = objetivo · marcador verde = enganchado y girando</span>
+    <span id="fps">--</span>
+  </footer>
+</div>
+
+<script type="importmap">
+{ "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js" } }
+</script>
+
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/hands.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils@0.3.1675466862/camera_utils.js"></script>
+
+<script type="module">
+import * as THREE from "three";
+
+const W = 640, H = 480;
+const videoEl = document.getElementById('video');
+const glcanvas = document.getElementById('glcanvas');
+const hud = document.getElementById('hud');
+const hctx = hud.getContext('2d');
+const statusEl = document.getElementById('status');
+const startPanel = document.getElementById('startPanel');
+const startBtn = document.getElementById('startBtn');
+const errMsg = document.getElementById('errMsg');
+const fpsEl = document.getElementById('fps');
+const jointBar = document.getElementById('jointBar');
+
+hud.width = W; hud.height = H;
+
+/* ---------------- Robot model (UR5-like, correct joint hierarchy) ---------------- */
+const renderer = new THREE.WebGLRenderer({canvas:glcanvas, alpha:true, antialias:true});
+renderer.setSize(W,H,false);
+renderer.setClearColor(0x000000,0);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(35, W/H, 0.01, 10);
+camera.position.set(1.3, 0.85, 1.5);
+camera.lookAt(0,0.45,0);
+
+scene.add(new THREE.AmbientLight(0xffffff,0.55));
+const dl = new THREE.DirectionalLight(0xffffff,0.9);
+dl.position.set(2,3,2);
+scene.add(dl);
+const dl2 = new THREE.DirectionalLight(0x4fd8e0,0.25);
+dl2.position.set(-2,1,-1);
+scene.add(dl2);
+
+const grid = new THREE.GridHelper(1.6, 16, 0x2a3538, 0x1a2224);
+scene.add(grid);
+
+const metal = new THREE.MeshStandardMaterial({color:0xc7d2d4, metalness:0.35, roughness:0.45});
+const dark  = new THREE.MeshStandardMaterial({color:0x20292b, metalness:0.4, roughness:0.5});
+const accent= new THREE.MeshStandardMaterial({color:0xf2a33c, metalness:0.3, roughness:0.4});
+
+function link(len, radius=0.045){
+  const g = new THREE.Group();
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(radius,radius,len,20), metal);
+  m.position.y = len/2;
+  g.add(m);
+  return g;
+}
+function hub(radius=0.06, mat=dark){
+  return new THREE.Mesh(new THREE.SphereGeometry(radius,20,16), mat);
+}
+
+const L1=0.14, L2=0.42, L3=0.39, L4=0.11, L5=0.10, L6=0.10;
+
+// Joint 1 - BASE (rotate Y, world vertical)
+const baseFixed = new THREE.Group();
+scene.add(baseFixed);
+const baseMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.10,0.11,0.06,24), dark);
+baseMesh.position.y = 0.03;
+baseFixed.add(baseMesh);
+
+const j1 = new THREE.Group(); j1.position.y = 0.06; baseFixed.add(j1);
+j1.add(hub(0.07)); j1.add(link(L1,0.05));
+
+// Joint 2 - HOMBRO (rotate X)
+const j2 = new THREE.Group(); j2.position.y = L1; j1.add(j2);
+j2.add(hub(0.065)); j2.add(link(L2,0.045));
+
+// Joint 3 - CODO (rotate X)
+const j3 = new THREE.Group(); j3.position.y = L2; j2.add(j3);
+j3.add(hub(0.055)); j3.add(link(L3,0.038));
+
+// Joint 4 - MUÑECA 1 (rotate X)
+const j4 = new THREE.Group(); j4.position.y = L3; j3.add(j4);
+j4.add(hub(0.045)); j4.add(link(L4,0.03));
+
+// Joint 5 - MUÑECA 2 (rotate Z, with offset flange cube so rotation is visible)
+const j5 = new THREE.Group(); j5.position.y = L4; j4.add(j5);
+j5.add(hub(0.04));
+const l5link = link(L5,0.026); j5.add(l5link);
+const marker5 = new THREE.Mesh(new THREE.BoxGeometry(0.03,0.03,0.03), accent);
+marker5.position.set(0.045, L5*0.5, 0);
+j5.add(marker5);
+
+// Joint 6 - MUÑECA 3 (rotate X, flange + gripper marker)
+const j6 = new THREE.Group(); j6.position.y = L5; j5.add(j6);
+j6.add(hub(0.035));
+const l6link = link(L6,0.022); j6.add(l6link);
+const gripper = new THREE.Mesh(new THREE.BoxGeometry(0.05,0.02,0.02), accent);
+gripper.position.set(0, L6, 0.03);
+j6.add(gripper);
+
+const JOINTS = [
+  {id:'j1', name:'1 BASE',      obj:j1, axis:'y', limit:180, angle:0},
+  {id:'j2', name:'2 HOMBRO',    obj:j2, axis:'x', limit:180, angle:0},
+  {id:'j3', name:'3 CODO',      obj:j3, axis:'x', limit:170, angle:0},
+  {id:'j4', name:'4 MUÑECA 1',  obj:j4, axis:'x', limit:180, angle:0},
+  {id:'j5', name:'5 MUÑECA 2',  obj:j5, axis:'z', limit:180, angle:0},
+  {id:'j6', name:'6 MUÑECA 3',  obj:j6, axis:'x', limit:180, angle:0},
+];
+let activeIdx = 0;
+
+function applyJointAngles(){
+  for(const j of JOINTS){
+    j.obj.rotation.set(0,0,0);
+    j.obj.rotation[j.axis] = THREE.MathUtils.degToRad(j.angle);
+  }
+}
+applyJointAngles();
+
+/* ---------------- Joint selector UI ---------------- */
+JOINTS.forEach((j,i)=>{
+  const b = document.createElement('button');
+  b.className = 'jbtn'+(i===0?' active':'');
+  b.textContent = j.name;
+  b.addEventListener('click',()=>selectJoint(i));
+  jointBar.appendChild(b);
+});
+const angleReadout = document.createElement('div');
+angleReadout.className = 'jangle';
+jointBar.appendChild(angleReadout);
+
+function selectJoint(i){
+  activeIdx = i;
+  [...jointBar.querySelectorAll('.jbtn')].forEach((b,idx)=>b.classList.toggle('active',idx===i));
+  engaged = false;
+}
+document.addEventListener('keydown', e=>{
+  const n = parseInt(e.key,10);
+  if(n>=1 && n<=6) selectJoint(n-1);
+});
+function updateReadout(){
+  const j = JOINTS[activeIdx];
+  angleReadout.innerHTML = j.name + ': <b>' + j.angle.toFixed(0) + '°</b>';
+}
+updateReadout();
+
+/* ---------------- Hand tracking + gesture engagement ---------------- */
+let engaged = false;
+let refHandAngle = 0, refJointAngle = 0;
+let smoothed = JOINTS.map(j=>j.angle);
+const ENGAGE_R = 55, DISENGAGE_R = 95;
+
+function project(obj){
+  const v = new THREE.Vector3();
+  obj.getWorldPosition(v);
+  v.project(camera);
+  return { x:(v.x*0.5+0.5)*W, y:(-v.y*0.5+0.5)*H };
+}
+
+function angleDiffDeg(a,b){
+  let d = a-b;
+  while(d>180) d-=360;
+  while(d<-180) d+=360;
+  return d;
+}
+
+function onHandResults(results){
+  hctx.clearRect(0,0,W,H);
+
+  // joint markers for all joints (dim), highlight active
+  JOINTS.forEach((j,i)=>{
+    const p = project(j.obj);
+    const isActive = i===activeIdx;
+    hctx.beginPath();
+    hctx.arc(p.x,p.y, isActive?16:7, 0, Math.PI*2);
+    hctx.fillStyle = isActive ? (engaged?'rgba(120,255,180,0.25)':'rgba(79,216,224,0.22)') : 'rgba(127,146,148,0.18)';
+    hctx.fill();
+    hctx.lineWidth = isActive?2.5:1.5;
+    hctx.strokeStyle = isActive ? (engaged?'#78ffb4':'#4fd8e0') : '#4b5c5f';
+    hctx.stroke();
+    if(isActive){
+      hctx.fillStyle = engaged?'#78ffb4':'#4fd8e0';
+      hctx.font = '11px Consolas, monospace';
+      hctx.fillText(j.name, p.x+20, p.y-14);
+    }
+  });
+
+  let handFound = false, handAngleDeg = 0, palm = null;
+
+  if(results.multiHandLandmarks && results.multiHandLandmarks.length>0){
+    handFound = true;
+    const lm = results.multiHandLandmarks[0];
+    const px = (l)=>({x:(1-l.x)*W, y:l.y*H});
+    const wrist = px(lm[0]), idxMcp = px(lm[5]), pinkyMcp = px(lm[17]), midMcp = px(lm[9]);
+    palm = { x:(wrist.x+idxMcp.x+pinkyMcp.x+midMcp.x)/4, y:(wrist.y+idxMcp.y+pinkyMcp.y+midMcp.y)/4 };
+    handAngleDeg = Math.atan2(pinkyMcp.y-idxMcp.y, pinkyMcp.x-idxMcp.x) * 180/Math.PI;
+
+    // draw hand skeleton (simple)
+    hctx.strokeStyle = 'rgba(242,163,60,0.85)';
+    hctx.lineWidth = 2;
+    const conns = [[0,5],[5,9],[9,13],[13,17],[17,0],[0,9]];
+    conns.forEach(([a,b])=>{
+      const pa=px(lm[a]), pb=px(lm[b]);
+      hctx.beginPath(); hctx.moveTo(pa.x,pa.y); hctx.lineTo(pb.x,pb.y); hctx.stroke();
+    });
+    hctx.beginPath();
+    hctx.arc(palm.x,palm.y,8,0,Math.PI*2);
+    hctx.fillStyle = 'rgba(242,163,60,0.9)';
+    hctx.fill();
+  }
+
+  const active = JOINTS[activeIdx];
+  const marker = project(active.obj);
+
+  if(handFound){
+    const dist = Math.hypot(palm.x-marker.x, palm.y-marker.y);
+    if(!engaged && dist < ENGAGE_R){
+      engaged = true;
+      refHandAngle = handAngleDeg;
+      refJointAngle = active.angle;
+    } else if(engaged && dist > DISENGAGE_R){
+      engaged = false;
+    }
+    if(engaged){
+      const delta = angleDiffDeg(handAngleDeg, refHandAngle);
+      let target = refJointAngle + delta;
+      target = Math.max(-active.limit, Math.min(active.limit, target));
+      smoothed[activeIdx] += (target - smoothed[activeIdx]) * 0.4;
+      active.angle = smoothed[activeIdx];
+      applyJointAngles();
+      updateReadout();
+    }
+    statusEl.textContent = engaged ? 'ENGANCHADO — GIRA LA MANO' : 'ACERCA LA MANO AL MARCADOR';
+    statusEl.className = engaged ? 'engaged' : 'hand';
+  } else {
+    engaged = false;
+    statusEl.textContent = 'SIN MANO DETECTADA';
+    statusEl.className = '';
+  }
+
+  const now = performance.now();
+  fpsEl.textContent = (1000/(now-lastT)).toFixed(0)+' FPS';
+  lastT = now;
+
+  renderer.render(scene, camera);
+}
+let lastT = performance.now();
+
+/* ---------------- Startup ---------------- */
+async function start(){
+  startBtn.disabled = true;
+  startBtn.textContent = 'Iniciando…';
+  try{
+    const hands = new Hands({locateFile:(f)=>`https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/${f}`});
+    hands.setOptions({
+      maxNumHands:1,
+      modelComplexity:1,
+      minDetectionConfidence:0.6,
+      minTrackingConfidence:0.6
+    });
+    hands.onResults(onHandResults);
+
+    const camUtil = new Camera(videoEl, {
+      onFrame: async () => { await hands.send({image: videoEl}); },
+      width: W, height: H
+    });
+    await camUtil.start();
+    startPanel.style.display = 'none';
+  }catch(e){
+    errMsg.style.display='block';
+    errMsg.textContent = 'No se pudo acceder a la cámara: ' + (e.message||e) +
+      '. Si estás en una vista previa embebida, descarga el archivo y ábrelo directamente en el navegador.';
+    startBtn.disabled = false;
+    startBtn.textContent = 'Reintentar';
+  }
+}
+startBtn.addEventListener('click', start);
+
+// render once so robot is visible before camera starts
+renderer.render(scene, camera);
+</script>
+</body>
+</html>
